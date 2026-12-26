@@ -1,0 +1,27 @@
+{
+  "name": "РЕМОНТ ПК ТИ-РЕКС — Учёт и витрина ОЗУ",
+  "short_name": "ТИ-РЕКС",
+  "description": "Мобильный и десктопный учёт партий закупок и продаж оперативной памяти, склад, прибыль и витрина РЕМОНТ ПК ТИ-РЕКС для покупателей.",
+  "lang": "ru",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#04131c",
+  "theme_color": "#00e5ff",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
