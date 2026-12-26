@@ -448,6 +448,42 @@ function init() {
   render();
   updateCartBar();
   loadLiveCatalog();
+  trackVisitSilent();
+}
+
+function trackVisitSilent() {
+  if (!SUPABASE_URL || !WORKSPACE_ID || !SUPABASE_ANON_KEY || typeof fetch !== 'function') return;
+  try {
+    if (sessionStorage.getItem('trex_visit_sent') === '1') return;
+    let vid = '';
+    try {
+      const dayKey = new Date().toISOString().slice(0, 10);
+      const savedDay = localStorage.getItem('trex_visitor_day');
+      vid = localStorage.getItem('trex_visitor_id') || '';
+      if (!vid || savedDay !== dayKey) {
+        vid = 'v-' + dayKey + '-' + Math.random().toString(36).slice(2, 12);
+        localStorage.setItem('trex_visitor_id', vid);
+        localStorage.setItem('trex_visitor_day', dayKey);
+      }
+    } catch (e) {
+      vid = 'v-' + Math.random().toString(36).slice(2, 12);
+    }
+    sessionStorage.setItem('trex_visit_sent', '1');
+    fetch(SUPABASE_URL + '/rest/v1/rpc/track_visit', {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        p_workspace_id: WORKSPACE_ID,
+        p_visitor_hash: vid
+      })
+    }).catch(() => {});
+  } catch (e) {
+    // Silent non-blocking analytics
+  }
 }
 init();
 </script>
