@@ -1682,6 +1682,35 @@
 
           <div class="kpi-grid kpi-6" id="history-kpis"></div>
 
+          <div class="kpi-grid kpi-3" id="history-proj-kpis" style="margin-bottom:14px;"></div>
+
+          <div class="card" id="visit-stats-card" style="margin-bottom:14px;">
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+              <div>
+                <div class="card-title" style="margin:0;">Посетители витрины</div>
+                <div style="font-size:12px; color:var(--text-muted);" id="visit-stats-note">Видно только вам (приватно, не отображается покупателям)</div>
+              </div>
+              <button class="btn btn-sm btn-primary" type="button" id="btn-refresh-visits">Обновить</button>
+            </div>
+            <div class="kpi-grid kpi-3" id="visit-stats-grid">
+              <div class="kpi">
+                <div class="kpi-label">Сегодня</div>
+                <div class="kpi-value text-primary" id="vs-today-uniq">—</div>
+                <div class="kpi-sub" id="vs-today-all">уник. · визитов: —</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">За 7 дней</div>
+                <div class="kpi-value" style="color:var(--green);" id="vs-week-uniq">—</div>
+                <div class="kpi-sub" id="vs-week-all">уник. · визитов: —</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Всего</div>
+                <div class="kpi-value" id="vs-total-uniq">—</div>
+                <div class="kpi-sub" id="vs-total-all">уник. · визитов: —</div>
+              </div>
+            </div>
+          </div>
+
           <div class="chart-grid">
             <div class="card">
               <div class="card-title">Чистая прибыль по типу DDR</div>
@@ -2483,6 +2512,9 @@
       const availablePositions = skus.filter((x) => x.availableQty > 0).length;
       const netProfit = totalRevenueGross - totalSaleExpenses - totalCOGS;
       const avgMargin = totalRevenueGross > 0 ? (netProfit / totalRevenueGross) * 100 : 0;
+      const remainingExpectedRevenue = skus.reduce((s, x) => s + (Math.max(0, x.remainingQty) * (num(x.targetSellPrice) > 0 ? num(x.targetSellPrice) : 0)), 0);
+      const projectedTotalRevenue = totalRevenueGross + remainingExpectedRevenue;
+      const projectedNetProfit = projectedTotalRevenue - totalSaleExpenses - totalInvested;
 
       return {
         skus,
@@ -2496,6 +2528,9 @@
           totalCOGS,
           netProfit,
           avgMargin,
+          remainingExpectedRevenue,
+          projectedTotalRevenue,
+          projectedNetProfit,
           stockValue,
           stockUnits,
           reservedUnits,
@@ -2580,7 +2615,7 @@
       if (currentView === 'sale') renderSaleForm(ledger);
       if (currentView === 'showcase') renderShowcase(ledger);
       if (currentView === 'requests') renderRequests(ledger);
-      if (currentView === 'history') renderHistory(ledger);
+      if (currentView === 'history') { renderHistory(ledger); fetchVisitStats(true); }
       if (currentView === 'settings') renderSettings();
     }
 
@@ -2670,14 +2705,19 @@
           <div class="kpi-sub">Всего: ${k.stockUnits} · Свободно: ${k.availableUnits}${k.reservedUnits > 0 ? ` · <span style="color:#ff8a2a;font-weight:700;">В брони: ${k.reservedUnits}</span>` : ''}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">Стоимость остатка</div>
-          <div class="kpi-value text-primary">${fmtMoney(k.stockValue)}</div>
-          <div class="kpi-sub">По средневзвеш. себестоимости</div>
+          <div class="kpi-label">Потрачено на закупки</div>
+          <div class="kpi-value" style="color:var(--amber, #ff8a2a);">${fmtMoney(k.totalInvested)}</div>
+          <div class="kpi-sub">В остатках: ${fmtMoney(k.stockValue)} · ${state.purchases.length} парт.</div>
+        </div>
+        <div class="kpi" style="border-color:rgba(62,255,159,0.35);">
+          <div class="kpi-label">Когда всё продам</div>
+          <div class="kpi-value text-green">${fmtMoney(k.projectedTotalRevenue)}</div>
+          <div class="kpi-sub">С остатков: ${fmtMoney(k.remainingExpectedRevenue)} · Чистая: <strong class="${k.projectedNetProfit >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(k.projectedNetProfit)}</strong></div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">Чистая прибыль (итого)</div>
+          <div class="kpi-label">Чистая прибыль (уже продано)</div>
           <div class="kpi-value ${k.netProfit >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(k.netProfit)}</div>
-          <div class="kpi-sub">Ср. маржа: ${k.avgMargin.toFixed(1)}%</div>
+          <div class="kpi-sub">Выручка: ${fmtMoney(k.totalRevenueGross)} · Маржа: ${k.avgMargin.toFixed(1)}%</div>
         </div>
       `;
 
@@ -4095,6 +4135,42 @@ function init() {
   render();
   updateCartBar();
   loadLiveCatalog();
+  trackVisitSilent();
+}
+
+function trackVisitSilent() {
+  if (!SUPABASE_URL || !WORKSPACE_ID || !SUPABASE_ANON_KEY || typeof fetch !== 'function') return;
+  try {
+    if (sessionStorage.getItem('trex_visit_sent') === '1') return;
+    let vid = '';
+    try {
+      const dayKey = new Date().toISOString().slice(0, 10);
+      const savedDay = localStorage.getItem('trex_visitor_day');
+      vid = localStorage.getItem('trex_visitor_id') || '';
+      if (!vid || savedDay !== dayKey) {
+        vid = 'v-' + dayKey + '-' + Math.random().toString(36).slice(2, 12);
+        localStorage.setItem('trex_visitor_id', vid);
+        localStorage.setItem('trex_visitor_day', dayKey);
+      }
+    } catch (e) {
+      vid = 'v-' + Math.random().toString(36).slice(2, 12);
+    }
+    sessionStorage.setItem('trex_visit_sent', '1');
+    fetch(SUPABASE_URL + '/rest/v1/rpc/track_visit', {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        p_workspace_id: WORKSPACE_ID,
+        p_visitor_hash: vid
+      })
+    }).catch(() => {});
+  } catch (e) {
+    // Silent non-blocking analytics
+  }
 }
 init();
 <\/script>
@@ -4220,6 +4296,45 @@ init();
       el.querySelectorAll('[data-req-del]').forEach((btn) => {
         btn.onclick = () => deleteBuyerRequest(btn.dataset.reqDel);
       });
+    }
+
+    async function fetchVisitStats(silent) {
+      const note = document.getElementById('visit-stats-note');
+      if (!isSupabaseConfigured()) {
+        if (note) note.textContent = 'Подключите Supabase в Настройках для учёта посетителей витрины';
+        return;
+      }
+      const token = await getValidAccessToken();
+      if (!token) {
+        if (note) note.textContent = 'Войдите как продавец в Настройках, чтобы видеть статистику посещений';
+        return;
+      }
+      try {
+        const res = await fetch(getSbBase() + '/rest/v1/rpc/get_visit_stats', {
+          method: 'POST',
+          headers: getSbHeaders(token),
+          body: JSON.stringify({ p_workspace_id: state.settings.workspaceId.trim() })
+        });
+        if (!res.ok) {
+          if (note) note.textContent = 'Выполните supabase_analytics.sql в Supabase SQL Editor (HTTP ' + res.status + ')';
+          if (!silent) showToast('Ошибка загрузки статистики (HTTP ' + res.status + ')', 'warn');
+          return;
+        }
+        const rows = await res.json();
+        const st = Array.isArray(rows) ? (rows[0] || {}) : (rows || {});
+        const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        setT('vs-today-uniq', String(Number(st.today_unique) || 0));
+        setT('vs-today-all', 'уник. · визитов: ' + (Number(st.today_visits) || 0));
+        setT('vs-week-uniq', String(Number(st.week_unique) || 0));
+        setT('vs-week-all', 'уник. · визитов: ' + (Number(st.week_visits) || 0));
+        setT('vs-total-uniq', String(Number(st.total_unique) || 0));
+        setT('vs-total-all', 'уник. · визитов: ' + (Number(st.total_visits) || 0));
+        if (note) note.textContent = 'Обновлено: ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + ' (только для продавца)';
+        if (!silent) showToast('Статистика посетителей обновлена', 'ok');
+      } catch (e) {
+        if (note) note.textContent = 'Ошибка сети при загрузке статистики визитов';
+        if (!silent) showToast('Ошибка сети: ' + e.message, 'err');
+      }
     }
 
     async function fetchRequestsFromSupabase() {
@@ -4647,6 +4762,27 @@ init();
           <div class="kpi-sub">От валовой выручки</div>
         </div>
       `;
+
+      const projEl = document.getElementById('history-proj-kpis');
+      if (projEl) {
+        projEl.innerHTML = `
+          <div class="kpi">
+            <div class="kpi-label">Потрачено на закупки</div>
+            <div class="kpi-value" style="color:var(--amber, #ff8a2a);">${fmtMoney(k.totalInvested)}</div>
+            <div class="kpi-sub">В остатках: ${fmtMoney(k.stockValue)} · Партий: ${state.purchases.length}</div>
+          </div>
+          <div class="kpi" style="border-color:rgba(0,229,255,0.35);">
+            <div class="kpi-label">Когда всё продам (выручка)</div>
+            <div class="kpi-value text-primary">${fmtMoney(k.projectedTotalRevenue)}</div>
+            <div class="kpi-sub">Получено: ${fmtMoney(k.totalRevenueGross)} + с остатков: ${fmtMoney(k.remainingExpectedRevenue)}</div>
+          </div>
+          <div class="kpi" style="border-color:rgba(62,255,159,0.35);">
+            <div class="kpi-label">Итого чистой прибыли (прогноз)</div>
+            <div class="kpi-value ${k.projectedNetProfit >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(k.projectedNetProfit)}</div>
+            <div class="kpi-sub">Уже заработано: ${fmtMoney(k.netProfit)} · Расходы продаж: ${fmtMoney(k.totalSaleExpenses)}</div>
+          </div>
+        `;
+      }
 
       renderBars('chart-ddr', ledger.profitByDdr, {
         DDR3: 'var(--amber)',
@@ -5680,6 +5816,8 @@ init();
         });
       });
       document.getElementById('hf-q').addEventListener('input', () => renderHistory(computeLedger()));
+      const rvBtn = document.getElementById('btn-refresh-visits');
+      if (rvBtn) rvBtn.addEventListener('click', () => fetchVisitStats(false));
 
       // Settings
       document.getElementById('btn-save-general').addEventListener('click', () => {
